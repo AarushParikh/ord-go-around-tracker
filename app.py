@@ -73,6 +73,7 @@ def load_all(db_path: str):
     arrivals["date_local"] = arrivals["time_local"].dt.date
     arrivals["airline_icao"] = arrivals["airline_icao"].replace("", None)
     arrivals["airline"] = arrivals["airline_icao"].map(airlines.airline_name)
+    arrivals["airline_category"] = arrivals["airline_icao"].map(airlines.airline_category)
     arrivals["flow"] = arrivals["runway"].map(config.airport_flow)
     return meta, events, arrivals, tracks
 
@@ -109,39 +110,62 @@ if is_demo:
              "None of it is real.", icon="⚠️")
 
 # ---------------------------------------------------------------------------
-# Sidebar filters
+# Filters (top of the page, so they're easy to find on any screen)
 # ---------------------------------------------------------------------------
-st.sidebar.header("Filters")
-
 min_date, max_date = arrivals["date_local"].min(), arrivals["date_local"].max()
-date_range = st.sidebar.date_input("Date range (Chicago time)", value=(min_date, max_date),
-                                   min_value=min_date, max_value=max_date)
+FILTER_KEYS = ["f_dates", "f_cats", "f_airlines", "f_runways", "f_factors", "f_conf"]
+
+
+def reset_filters():
+    for key in FILTER_KEYS:
+        st.session_state.pop(key, None)
+
+
+def set_last_days(n):
+    st.session_state["f_dates"] = (max(min_date, max_date - timedelta(days=n - 1)), max_date)
+
+
+with st.container(border=True):
+    st.markdown("**Filters**")
+    q1, q2, q3, q4 = st.columns(4)
+    q1.button("Last 7 days", on_click=set_last_days, args=(7,), width="stretch")
+    q2.button("Last 30 days", on_click=set_last_days, args=(30,), width="stretch")
+    q3.button("All time", on_click=lambda: st.session_state.update(f_dates=(min_date, max_date)), width="stretch")
+    q4.button("Reset filters", on_click=reset_filters, width="stretch", type="secondary")
+
+    r1, r2, r3 = st.columns([2, 2, 3])
+    st.session_state.setdefault("f_dates", (min_date, max_date))
+    date_range = r1.date_input("Dates (Chicago time)", min_value=min_date, max_value=max_date, key="f_dates")
+    cat_options = [c for c in ["Mainline", "Regional", "Cargo", "International", "Other"]
+                   if c in set(events["airline_category"])]
+    sel_cats = r2.multiselect("Airline type", cat_options, placeholder="All types", key="f_cats")
+    airline_pool = events if not sel_cats else events[events["airline_category"].isin(sel_cats)]
+    airline_options = sorted(airline_pool["airline"].dropna().unique())
+    sel_airlines = r3.multiselect("Airline", airline_options, placeholder="All airlines", key="f_airlines")
+
+    with st.expander("More filters: runway, contributing factor, confidence"):
+        m1, m2, m3 = st.columns(3)
+        sel_runways = m1.multiselect("Runway", sorted(events["runway"].dropna().unique()),
+                                     placeholder="All runways", key="f_runways")
+        factor_options = [f for f in config.FACTOR_LABELS.values() if f in set(events["factor"])]
+        sel_factors = m2.multiselect(config.FACTOR_COLUMN_TITLE, factor_options,
+                                     placeholder="All factors", key="f_factors")
+        conf_options = [c for c in config.CONFIDENCE_LEVELS if c in set(events["confidence"])]
+        sel_conf = m3.multiselect("Confidence", conf_options, placeholder="All levels", key="f_conf")
+
 # While the user is mid-selection Streamlit returns only one date.
 start_date, end_date = (date_range if len(date_range) == 2 else (date_range[0], date_range[0]))
 
-airline_options = sorted(events["airline"].dropna().unique())
-sel_airlines = st.sidebar.multiselect("Airline", airline_options, placeholder="All airlines")
-
-runway_options = sorted(events["runway"].dropna().unique())
-sel_runways = st.sidebar.multiselect("Runway", runway_options, placeholder="All runways")
-
-factor_options = [f for f in config.FACTOR_LABELS.values() if f in set(events["factor"])]
-sel_factors = st.sidebar.multiselect(config.FACTOR_COLUMN_TITLE, factor_options,
-                                     placeholder="All factors")
-
-conf_options = [c for c in config.CONFIDENCE_LEVELS if c in set(events["confidence"])]
-sel_conf = st.sidebar.multiselect("Confidence", conf_options, placeholder="All levels")
-
-st.sidebar.divider()
-st.sidebar.caption(f"Data file: `{db_path.name}`")
 if "last_updated_utc" in meta:
     updated = pd.Timestamp(meta["last_updated_utc"]).tz_convert(config.LOCAL_TZ)
-    st.sidebar.caption(f"Last updated: {updated:%b %d, %Y %H:%M} CT")
+    st.caption(f"Data updated {updated:%b %d, %Y %H:%M} CT · updates automatically every morning")
 
 
 def apply_filters(df: pd.DataFrame, use_factor_filters: bool) -> pd.DataFrame:
     """Filter a table. Arrivals have no factor/confidence, so those filters are optional."""
     mask = (df["date_local"] >= start_date) & (df["date_local"] <= end_date)
+    if sel_cats:
+        mask &= df["airline_category"].isin(sel_cats)
     if sel_airlines:
         mask &= df["airline"].isin(sel_airlines)
     if sel_runways:
@@ -156,6 +180,14 @@ def apply_filters(df: pd.DataFrame, use_factor_filters: bool) -> pd.DataFrame:
 
 ev = apply_filters(events, use_factor_filters=True)
 arr = apply_filters(arrivals, use_factor_filters=False)
+
+# One line saying what's currently shown.
+parts = [f"{start_date:%b %d} – {end_date:%b %d, %Y}"]
+for label, chosen in [("", sel_cats), ("", sel_airlines), ("Runway ", sel_runways),
+                      ("", sel_factors), ("Confidence: ", sel_conf)]:
+    if chosen:
+        parts.append(label + (", ".join(chosen) if len(chosen) <= 3 else f"{len(chosen)} selected"))
+st.markdown(f"Showing **{len(ev):,} go-arounds** · " + " · ".join(parts))
 
 
 def rate_per_1000(n_goarounds: int, n_arrivals: int) -> float | None:
@@ -177,17 +209,44 @@ k2.metric("Rate per 1,000 arrivals", f"{rate:.2f}" if rate is not None else "—
           help="Go-arounds ÷ arrivals in the same filters × 1,000. Factor and confidence filters "
                "narrow the go-arounds only, giving e.g. the windshear-related rate.")
 k3.metric("Arrivals in range", f"{total_arrivals:,}")
-k4.metric("Collecting since", f"{collecting_since.tz_convert(config.LOCAL_TZ):%b %d, %Y}")
+k4.metric("Data since", f"{collecting_since:%b %d, %Y}")  # a UTC calendar day
 if n_checked:
     st.caption(f"Detection check: {n_confirmed} of {n_checked} manually reviewed events in this "
                f"selection were real go-arounds ({100 * n_confirmed / n_checked:.0f}% precision).")
+
+# Estimated airline cost (cost.py). Only shown once costs exist in the data.
+if "total_cost_usd" in ev and ev["total_cost_usd"].notna().any():
+    costed = ev[ev["total_cost_usd"].notna()]
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Est. cost to airlines", f"${costed['total_cost_usd'].sum():,.0f}",
+              help="Extra minutes × (EUROCONTROL arrival fuel burn by aircraft category × weekly jet fuel "
+                   "price + A4A non-fuel operating cost of $67.70/min). Excludes passenger time, "
+                   "missed connections and knock-on delays, so the true cost is higher.")
+    c2.metric("Median per go-around", f"${costed['total_cost_usd'].median():,.0f}")
+    c3.metric("Extra flying time", f"{costed['extra_minutes'].sum() / 60:,.1f} h",
+              help=f"Median {costed['extra_minutes'].median():.0f} extra minutes per go-around.")
+    c4.metric("Extra fuel / CO₂", f"{costed['fuel_gal'].sum():,.0f} gal",
+              help=f"≈ {costed['co2_kg'].sum() / 1000:,.1f} tonnes of CO₂ (3.16 kg per kg of fuel).")
 
 if ev.empty:
     st.warning("No go-arounds match these filters.")
     st.stop()
 
-tab_trend, tab_break, tab_map, tab_detail, tab_data = st.tabs(
-    ["📈 Trends", "📊 Breakdowns", "🗺️ Map", "🔍 Event detail", "📄 Data"])
+tab_trend, tab_break, tab_map, tab_detail, tab_data, tab_about = st.tabs(
+    ["📈 Trends", "📊 Breakdowns", "🗺️ Map", "🔍 Event detail", "📄 All events", "ℹ️ About"])
+
+# Ways to sort the event list (detail picker and table share them).
+has_costs = "total_cost_usd" in ev and ev["total_cost_usd"].notna().any()
+SORTS = {"Newest first": ("go_around_time_utc", False), "Oldest first": ("go_around_time_utc", True)}
+if has_costs:
+    SORTS["Most expensive first"] = ("total_cost_usd", False)
+SORTS["Lowest go-around first"] = ("ga_alt_true_ft", True)
+SORTS["Longest until landing first"] = ("minutes_to_landing", False)
+
+
+def sorted_events(choice):
+    col, ascending = SORTS[choice]
+    return ev.sort_values(col, ascending=ascending, na_position="last")
 
 # ---------------------------------------------------------------------------
 # Trends: rate over time
@@ -288,6 +347,19 @@ with tab_break:
             tooltip=["factor", "count"],
         ).properties(title=config.FACTOR_COLUMN_TITLE, height=240), width="stretch")
 
+    if "total_cost_usd" in ev and ev["total_cost_usd"].notna().any():
+        st.subheader("Estimated cost by aircraft category")
+        by_cat = ev.groupby("aircraft_category").agg(
+            go_arounds=("event_id", "size"), median_extra_min=("extra_minutes", "median"),
+            median_cost=("total_cost_usd", "median"), total_cost=("total_cost_usd", "sum"),
+        ).reset_index()
+        st.altair_chart(alt.Chart(by_cat).mark_bar().encode(
+            y=alt.Y("aircraft_category:N", sort="-x", title=None),
+            x=alt.X("total_cost:Q", title="Estimated total cost (USD)"),
+            tooltip=["aircraft_category", "go_arounds", alt.Tooltip("median_extra_min:Q", format=".0f"),
+                     alt.Tooltip("median_cost:Q", format="$,.0f"), alt.Tooltip("total_cost:Q", format="$,.0f")],
+        ).properties(height=max(120, 34 * len(by_cat))), width="stretch")
+
     st.subheader("Confidence of the inferred factor")
     conf_table = pd.crosstab(ev["factor"], ev["confidence"]).reindex(
         columns=[c for c in config.CONFIDENCE_LEVELS if c in set(ev["confidence"])])
@@ -342,10 +414,17 @@ def fmt(value, pattern="{}", missing="—"):
 
 
 with tab_detail:
-    ordered = ev.sort_values("go_around_time_utc", ascending=False)
-    labels = {row.event_id: f"{row.time_local:%b %d %H:%M} CT · {row.callsign} · RWY {row.runway} · {row.factor}"
+    p1, p2 = st.columns([1, 3])
+    sort_choice = p1.selectbox("Sort by", list(SORTS), key="detail_sort")
+    ordered = sorted_events(sort_choice)
+
+    def cost_txt(v):
+        return f" · ${v:,.0f}" if has_costs and pd.notna(v) else ""
+
+    labels = {row.event_id: f"{row.time_local:%b %d %H:%M} CT · {row.callsign} · {row.airline} · RWY {row.runway}"
+                            f" · {row.factor}{cost_txt(getattr(row, 'total_cost_usd', None))}"
               for row in ordered.itertuples()}
-    chosen = st.selectbox("Choose a go-around", list(labels), format_func=labels.get)
+    chosen = p2.selectbox(f"Choose a go-around ({len(labels)})", list(labels), format_func=labels.get)
     e = ordered.set_index("event_id").loc[chosen]
 
     c1, c2, c3, c4 = st.columns(4)
@@ -410,6 +489,15 @@ with tab_detail:
             f"- Time: {fmt(e['prev_spacing_s'], '{:.0f} s')}\n"
             f"- Still on/near runway: {on_rwy}")
 
+        if "total_cost_usd" in e and pd.notna(e["total_cost_usd"]):
+            st.markdown("**Estimated cost to the airline**")
+            st.markdown(
+                f"- Aircraft: {fmt(e['aircraft_desc'])} ({fmt(e['aircraft_type'])}, {e['aircraft_category']})\n"
+                f"- Extra flying time: {e['extra_minutes']:.1f} min\n"
+                f"- Extra fuel: {e['fuel_gal']:,.0f} gal × ${e['fuel_price_usd_gal']:.2f} = ${e['fuel_cost_usd']:,.0f}\n"
+                f"- Crew, maintenance, ownership: ${e['other_cost_usd']:,.0f}\n"
+                f"- **Total ≈ ${e['total_cost_usd']:,.0f}** · CO₂ ≈ {e['co2_kg'] / 1000:.1f} t")
+
         verified = {1: "✅ confirmed real", 0: "❌ false detection"}.get(e["verified"], "not yet reviewed")
         st.caption(f"Manual check: {verified}")
 
@@ -417,11 +505,60 @@ with tab_detail:
 # Raw table + download
 # ---------------------------------------------------------------------------
 with tab_data:
-    columns = ["time_local", "callsign", "airline", "runway", "ga_alt_ft", "ga_groundspeed_kt",
-               "minutes_to_landing", "prev_spacing_nm", "prev_on_runway", "factor", "confidence",
-               "evidence", "metar_raw", "verified"]
-    table = ev[columns].sort_values("time_local", ascending=False).rename(
-        columns={"factor": config.FACTOR_COLUMN_TITLE, "time_local": "time (CT)"})
-    st.dataframe(table, width="stretch", hide_index=True)
-    st.download_button("Download CSV", table.to_csv(index=False).encode(),
+    t1, t2 = st.columns([1, 3])
+    table_sort = t1.selectbox("Sort by", list(SORTS), key="table_sort")
+    t2.caption("Tip: you can also click any column header to sort, and drag column edges to resize.")
+    readable = {
+        "time_local": "Time (CT)", "callsign": "Callsign", "airline": "Airline",
+        "aircraft_type": "Aircraft", "runway": "Runway", "ga_alt_true_ft": "Lowest point (ft MSL)",
+        "ga_groundspeed_kt": "Groundspeed (kt)", "minutes_to_landing": "Min. to landing",
+        "prev_spacing_nm": "Spacing ahead (nm)", "prev_on_runway": "Aircraft ahead on runway",
+        "factor": config.FACTOR_COLUMN_TITLE, "confidence": "Confidence", "evidence": "Evidence",
+        "extra_minutes": "Extra minutes", "fuel_gal": "Extra fuel (gal)", "total_cost_usd": "Est. cost (USD)",
+        "co2_kg": "CO₂ (kg)", "metar_raw": "METAR", "verified": "Manually verified",
+    }
+    columns = [c for c in readable if c in ev]
+    table = sorted_events(table_sort)[columns].rename(columns=readable)
+    table["Time (CT)"] = table["Time (CT)"].dt.strftime("%Y-%m-%d %H:%M")
+    table["Aircraft ahead on runway"] = table["Aircraft ahead on runway"].map({1: "yes", 0: "no"})
+    table["Manually verified"] = table["Manually verified"].map({1: "real", 0: "false detection"})
+    st.dataframe(
+        table, width="stretch", hide_index=True,
+        column_config={
+            "Est. cost (USD)": st.column_config.NumberColumn(format="$%d"),
+            "Lowest point (ft MSL)": st.column_config.NumberColumn(format="%d"),
+            "Extra fuel (gal)": st.column_config.NumberColumn(format="%d"),
+            "CO₂ (kg)": st.column_config.NumberColumn(format="%d"),
+            "Evidence": st.column_config.TextColumn(width="large"),
+        })
+    st.download_button("Download these rows as CSV", table.to_csv(index=False).encode(),
                        file_name="ord_go_arounds.csv", mime="text/csv")
+
+# ---------------------------------------------------------------------------
+# About: data, method, limitations (for anyone reviewing the project)
+# ---------------------------------------------------------------------------
+with tab_about:
+    st.markdown("""
+### What this is
+Every go-around (aborted landing) at Chicago O'Hare detected in public flight-tracking data,
+with the weather at the time, a **rule-inferred** likely contributing factor, and an estimated
+cost to the airline. It updates automatically every morning.
+
+### How it works
+1. **Flight data:** adsb.lol's open daily archive of aircraft positions (about one per second near ORD).
+2. **Detection:** each arrival's runway approach is found with the open-source `traffic` library;
+   flights with two approaches and a climb between them are go-arounds. **Manual review: 37 of 38
+   sampled detections were real (97%).**
+3. **Weather:** the ORD METAR in effect at each go-around (Iowa Environmental Mesonet).
+4. **Likely factor:** simple, published rules (windshear report, aircraft ahead still on the runway,
+   spacing under 2.5 nm, gusts/crosswind, low visibility/ceiling, unstabilized approach).
+5. **Cost:** extra minutes × (EUROCONTROL arrival fuel burn by aircraft category × weekly jet fuel
+   price + Airlines for America non-fuel cost of $67.70/min).
+
+### Limitations
+- Factors are **not official causes**; only ATC and the crew know why a go-around was flown.
+- Missed go-arounds (recall) can't be measured yet: there's no public list to compare against.
+- Costs are a conservative estimate: passenger time, missed connections and knock-on delays are excluded.
+
+Code and full method: the project's GitHub README.
+""")

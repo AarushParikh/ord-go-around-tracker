@@ -149,7 +149,7 @@ def main(days: int):
             event_id = f"{icao24}_{t:%Y-%m-%dT%H:%M:%SZ}"
 
             conn.execute(
-                "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (event_id, icao24, callsign, airline, t.isoformat(), runway,
                  round(ga_alt), round(random.uniform(125, 185)), landing_t.isoformat(),
                  round((landing_t - t).total_seconds() / 60, 1), runway,
@@ -157,7 +157,8 @@ def main(days: int):
                  spacing_nm, round(spacing_nm * 25),
                  1 if random.random() < 0.12 else (0 if random.random() < 0.8 else None),
                  None,
-                 random.choice([1, 1, 1, 1, 0]) if random.random() < 0.4 else None),
+                 random.choice([1, 1, 1, 1, 0]) if random.random() < 0.4 else None,
+                 random.choice([None, 700, 900, 1100, 1300])),  # max sink rate, ft/min
             )
             conn.executemany(
                 "INSERT INTO event_tracks VALUES (?,?,?,?,?,?)",

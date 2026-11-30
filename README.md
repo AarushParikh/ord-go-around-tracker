@@ -25,7 +25,8 @@ When `data/tracker.db` (real data) exists, the dashboard uses it automatically.
 | 1 | `fetch_adsblol.py` | Each day, streams adsb.lol's public flight-history archive and keeps every position inside a box around ORD below 15,000 ft (about 1 point per second near the airport) in SQLite (`data/raw.db`). Runs daily on a free Google Cloud VM (`deploy/install_vm.sh`); `status.py` is the health check. `collector.py` (live OpenSky polling) is kept for running at home, since OpenSky blocks cloud servers. |
 | 2 | `detect.py` | Rebuilds flights and detects go-arounds with the `traffic` library; counts arrivals for rates. *(to build)* |
 | 3 | `weather.py` | Attaches the KORD METAR/SPECI in effect at each go-around (latest report at or before it, max 90 min old) from Iowa Environmental Mesonet, and uses the altimeter setting to correct ADS-B pressure altitudes. |
-| 4 | `classify.py` | Rule-based likely contributing factor + confidence + evidence. *(draft thresholds)* |
+| 4 | `classify.py` | Rule-based likely contributing factor + confidence + evidence (rules v1.0). |
+| 4b | `cost.py` | Estimated cost to the airline: extra minutes, fuel, operating cost, CO₂. |
 | 5 | `app.py` | Dashboard: filters, rates, breakdowns, map, event detail. |
 
 Shared pieces: `config.py` (paths, airport facts, labels), `airlines.py`
@@ -76,6 +77,25 @@ If none fire, the event is `insufficient_data`, which is expected for many event
 | High-energy approach | Below 1,000 ft: est. airspeed (groundspeed + headwind) > 170 kt, or descent > 1,000 ft/min | low | Flight Safety Foundation stabilized-approach criteria (Vref+20 kt, ≤ 1,000 ft/min by 1,000 ft) |
 
 These are **not official causes**. Only ATC and the crew know why a go-around was flown.
+
+## How cost is estimated
+`cost.py` estimates what each go-around cost the airline, from the **extra time in the air**:
+
+| Step | Method | Source |
+|---|---|---|
+| Extra minutes | Go-around → landing time, minus the time a normal landing from that point would have taken (3° glide path at the aircraft's groundspeed) | detect.py |
+| Aircraft type | Transponder code → ICAO type (e.g. B738, CRJ7) | tar1090-db (Mictronics aircraft database) |
+| Fuel burn | Arrival-phase burn by category: regional 19.9, narrow body 35.2, wide body 85.2, business 7.7 kg/min | EUROCONTROL Standard Inputs for Economic Analyses, Table 6.1 |
+| Fuel price | Weekly U.S. Gulf Coast jet fuel spot price for that week (~3.04 kg per gallon) | EIA, via FRED (series WJFUELUSGULF) |
+| Non-fuel cost | $67.70 per minute for crew, maintenance, ownership and other ($100.76 total − $33.06 fuel, 2024) | Airlines for America, U.S. Passenger Carrier Delay Costs |
+| CO₂ | 3.16 kg CO₂ per kg of fuel | ICAO standard factor |
+
+First 12 days (Sept 1–12): median ≈ **$1,560** and ≈ 15 extra minutes per go-around.
+
+**Likely an underestimate:** it leaves out passengers' time, missed connections and rebooking,
+crew duty-time effects, delays passed on to later flights, and the extra thrust of the
+go-around climb. The non-fuel cost is an industry average (lower for regional jets, higher
+for widebodies), and spot fuel prices differ from what airlines actually pay.
 
 ## Known limitations
 - Coverage depends on adsb.lol's volunteer receivers; near ORD it is dense (~1 s between points), but gaps are possible.

@@ -44,6 +44,7 @@ import db
 
 RAW_DB = config.DATA_DIR / "raw.db"
 VERIFY_DIR = config.DATA_DIR / "verify"
+REVIEW_RECORD = VERIFY_DIR / "verified.csv"  # all manual reviews so far (kept in git)
 
 M_TO_FT, MS_TO_KT, MS_TO_FPM = 1 / 0.3048, 1 / 0.514444, 1 / 0.00508
 
@@ -449,6 +450,11 @@ def main():
         events, arrivals, tracks = detect_day(day, RAW_DB, thresholds)
         save_day(conn, day, events, arrivals, tracks)
         print(f"{day}: {len(arrivals):,} arrivals, {len(events)} go-arounds")
+
+    # Re-apply the manual review record, so reviewed events get their mark as
+    # soon as detection reaches their day (the file lives in the repo).
+    if REVIEW_RECORD.exists():
+        apply_verification(REVIEW_RECORD)
 
     if days:
         db.set_meta(conn, "is_demo", "0")

@@ -26,3 +26,7 @@ data/download_*/
 
 # Cached weather downloads (weather.py re-downloads as needed)
 data/metar/
+
+# Cached reference data (cost.py re-downloads as needed)
+data/aircraft.csv.gz
+data/jet_fuel_prices.csv

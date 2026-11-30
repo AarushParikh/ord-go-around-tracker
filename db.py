@@ -80,6 +80,23 @@ CREATE TABLE IF NOT EXISTS classifications (
     rules_version     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS event_costs (
+    event_id           TEXT PRIMARY KEY,
+    aircraft_desc      TEXT,               -- e.g. 'BOEING 737-800'
+    category           TEXT,               -- Regional / Narrow body / Wide body / Business
+    category_assumed   INTEGER,            -- 1 if the type was unknown and narrow body was assumed
+    extra_minutes      REAL,               -- time added by the go-around
+    fuel_kg            REAL,
+    fuel_gal           REAL,
+    fuel_price_usd_gal REAL,
+    fuel_price_source  TEXT,
+    fuel_cost_usd      REAL,
+    other_cost_usd     REAL,               -- crew, maintenance, ownership (A4A non-fuel cost/min)
+    total_cost_usd     REAL,
+    co2_kg             REAL,
+    model_version      TEXT
+);
+
 CREATE TABLE IF NOT EXISTS arrivals_hourly (
     hour_utc      TEXT,                    -- start of the hour, ISO 8601 UTC
     runway        TEXT,
@@ -128,10 +145,14 @@ def load_events(path: Path) -> pd.DataFrame:
         SELECT e.*,
                w.metar_time_utc, w.metar_raw, w.wind_dir_deg, w.wind_kt, w.gust_kt,
                w.visibility_sm, w.ceiling_ft, w.wx_codes, w.llws, w.altimeter_inhg,
-               c.likely_factor, c.secondary_factor, c.confidence, c.evidence
+               c.likely_factor, c.secondary_factor, c.confidence, c.evidence,
+               k.aircraft_desc, k.category AS aircraft_category, k.category_assumed, k.extra_minutes,
+               k.fuel_kg, k.fuel_gal, k.fuel_price_usd_gal, k.fuel_price_source, k.fuel_cost_usd,
+               k.other_cost_usd, k.total_cost_usd, k.co2_kg
         FROM events e
         LEFT JOIN event_weather   w USING (event_id)
         LEFT JOIN classifications c USING (event_id)
+        LEFT JOIN event_costs     k USING (event_id)
     """
     with connect(path) as conn:
         df = pd.read_sql_query(query, conn)
