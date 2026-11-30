@@ -56,6 +56,9 @@ ARRIVAL_CHECK_RADIUS_NM = 8
 # this long after the approach ends (or the approach got this low).
 LANDING_MAX_ALT_FT = config.AIRPORT_ELEV_FT + 300
 
+# A go-around followed by a landing sooner than this can't be real (see detect_day).
+MIN_MINUTES_TO_LAND = 3
+
 
 # ---------------------------------------------------------------------------
 # Small geometry helpers
@@ -140,9 +143,19 @@ def landing_of(flight, approaches):
     return None
 
 
-def analyse_go_around(flight, segment, landing):
-    """Measurements for one go-around segment (the aborted approach + the climb)."""
+def analyse_go_around(flight, segment, landing, flight_approaches):
+    """Measurements for one go-around segment (the aborted approach + the climb).
+
+    Returns None if the approaches can't be identified (rare, see below).
+    """
     attempts = list(segment.aligned_on_ils("KORD"))
+    if not attempts:
+        # Rarely, re-checking just the cut-out segment finds no runway alignment
+        # (the alignment straddles the segment's edge). Fall back to the flight's
+        # own approaches that overlap this segment.
+        attempts = [a for a in flight_approaches if a.stop >= segment.start and a.start <= segment.stop]
+    if not attempts:
+        return None
     first = attempts[0]
     # The go-around point = lowest point between the first approach and the next one.
     window = segment.data[segment.data.timestamp < attempts[1].start] if len(attempts) > 1 else first.data
@@ -243,14 +256,27 @@ def detect_day(day: date, raw_path: Path, thresholds):
             arrivals.append({"flight_id": f.flight_id, "runway": landing[0], "landing_time": landing[1],
                              "callsign": (f.callsign or "").strip() or None})
         if len(approaches) >= 2:  # only these can be go-arounds; test them with traffic
-            maybe_go_arounds.append((f, landing))
+            maybe_go_arounds.append((f, landing, approaches))
 
     events, tracks = [], []
-    for f, landing in maybe_go_arounds:
-        for segment in f.go_around("KORD"):
-            ev = analyse_go_around(f, segment, landing)
+    for f, landing, approaches in maybe_go_arounds:
+        try:
+            segments = list(f.go_around("KORD"))
+        except Exception as e:  # one odd flight must never stop a whole day
+            print(f"  warning: skipped {f.callsign} {f.icao24} ({type(e).__name__}: {e})")
+            continue
+        for segment in segments:
+            ev = analyse_go_around(f, segment, landing, approaches)
+            if ev is None:
+                print(f"  warning: no runway approach found for {f.callsign} {f.icao24} at {segment.start}; skipped")
+                continue
             if not (start <= ev["go_around_time_utc"] < end):
                 continue  # belongs to the neighbouring day
+            # A real go-around means flying a full circuit before landing (9+ min in
+            # our verified events). Landing within MIN_MINUTES_TO_LAND means a data
+            # gap fooled the detector (found in manual review: FDX9633, 2026-09-08).
+            if ev["minutes_to_landing"] is not None and ev["minutes_to_landing"] < MIN_MINUTES_TO_LAND:
+                continue
             add_preceding_arrival(ev, arrivals, flights_by_id, thresholds, f)
             events.append(ev)
             # Track for the maps: 10 min before the go-around until landing, ~every 5 s.

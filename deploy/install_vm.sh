@@ -10,6 +10,8 @@
 # after adsb.lol has published the previous day. Each step processes EVERY
 # missing day, so if the VM was off or a step failed, the next run catches up.
 # (detect.py needs deploy/setup_detect_vm.sh to have been run once.)
+# The "-" before a step's command means: if that step fails, still run the next
+# ones, so publishing happens with whatever data is ready.
 # "Persistent=true" means a run missed while the VM was off happens at boot.
 #
 # Run once from the repo folder:   bash deploy/install_vm.sh
@@ -26,10 +28,10 @@ Wants=network-online.target
 Type=oneshot
 User=$USER
 WorkingDirectory=$REPO_DIR
-ExecStart=/usr/bin/python3 $REPO_DIR/fetch_adsblol.py --catch-up
-ExecStart=/bin/sh -c '/usr/bin/python3 -u $REPO_DIR/detect.py >> $REPO_DIR/logs/detect.log 2>&1'
-ExecStart=/bin/sh -c '/usr/bin/python3 -u $REPO_DIR/weather.py >> $REPO_DIR/logs/detect.log 2>&1'
-ExecStart=/bin/sh -c '/usr/bin/python3 -u $REPO_DIR/classify.py >> $REPO_DIR/logs/detect.log 2>&1'
+ExecStart=-/usr/bin/python3 $REPO_DIR/fetch_adsblol.py --catch-up
+ExecStart=-/bin/sh -c '/usr/bin/python3 -u $REPO_DIR/detect.py >> $REPO_DIR/logs/detect.log 2>&1'
+ExecStart=-/bin/sh -c '/usr/bin/python3 -u $REPO_DIR/weather.py >> $REPO_DIR/logs/detect.log 2>&1'
+ExecStart=-/bin/sh -c '/usr/bin/python3 -u $REPO_DIR/classify.py >> $REPO_DIR/logs/detect.log 2>&1'
 ExecStart=/bin/sh -c '/bin/bash $REPO_DIR/deploy/publish_snapshot.sh >> $REPO_DIR/logs/detect.log 2>&1'
 UNIT
 

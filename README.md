@@ -47,10 +47,19 @@ Shared pieces: `config.py` (paths, airport facts, labels), `airlines.py`
 5. The go-around point is the lowest point of the aborted approach. The "aircraft ahead"
    is the last arrival on the same runway; spacing is measured when it touched down.
 
-Test day (Nov 16, 2026): 1,327 arrivals, 4 go-arounds.
-Detection precision: **TBD**, measured by manually reviewing ~30 events
-(`python detect.py --plots 30`, fill in `data/verify/verify.csv`, then
-`python detect.py --apply-verification data/verify/verify.csv`).
+**Detection precision (manual review):** 37 of 38 randomly sampled detections were real
+go-arounds (**97%**; 95% confidence lower bound ≈ 87%). Each was judged by eye from its
+track and altitude profile; the record is in `data/verify/verified.csv`. The one false
+detection (FDX9633, 2026-09-08) "landed" 0.1 min after its go-around: a data gap had
+faked a climb. Since every real go-around took 9+ minutes to come back and land, detections
+followed by a landing within 3 minutes are now discarded.
+
+**Not measured:** recall (how many real go-arounds are missed). There is no public list of
+ORD go-arounds to compare against; a second, independent data source (planned: a home
+ADS-B receiver) would allow an estimate.
+
+To review more: `python detect.py --plots 30`, fill in `data/verify/verify.csv`, then
+`python detect.py --apply-verification data/verify/verify.csv`.
 
 ## How factors are inferred
 `classify.py` (rules version 1.0) checks each piece of evidence. The strongest rule that fires
