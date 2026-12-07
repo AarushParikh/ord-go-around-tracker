@@ -22,6 +22,7 @@ import pydeck as pdk
 import streamlit as st
 
 import airlines
+import atc
 import config
 import db
 
@@ -68,6 +69,15 @@ def load_all(db_path: str):
     events["flow"] = events["runway"].map(config.airport_flow)
     events["factor"] = events["likely_factor"].map(config.FACTOR_LABELS).fillna("Not classified")
     events["confidence"] = events["confidence"].fillna("n/a")
+
+    # What ATC said on the radio, for the go-arounds checked by ear (atc.py).
+    checked = atc.filled(atc.load_reviews())[["event_id", "initiated_by", "stated_reason", "notes"]]
+    events = events.merge(checked.rename(columns={"initiated_by": "atc_initiated_by",
+                                                  "stated_reason": "atc_reason", "notes": "atc_notes"}),
+                          on="event_id", how="left")
+    scored = atc.agreement(atc.load_reviews(), events)
+    events = events.merge(scored[["event_id", "match"]].rename(columns={"match": "atc_match"}),
+                          on="event_id", how="left")
 
     arrivals["time_local"] = arrivals["hour_utc"].dt.tz_convert(tz)
     arrivals["date_local"] = arrivals["time_local"].dt.date
@@ -213,6 +223,11 @@ k4.metric("Data since", f"{collecting_since:%b %d, %Y}")  # a UTC calendar day
 if n_checked:
     st.caption(f"Detection check: {n_confirmed} of {n_checked} manually reviewed events in this "
                f"selection were real go-arounds ({100 * n_confirmed / n_checked:.0f}% precision).")
+n_atc = int(ev["atc_match"].notna().sum())
+if n_atc:
+    n_agree = int((ev["atc_match"] == True).sum())  # noqa: E712 (column holds True/False/NaN)
+    st.caption(f"Cause check against tower radio: the rule-inferred factor matched the reason stated "
+               f"by ATC or the crew in {n_agree} of {n_atc} go-arounds ({100 * n_agree / n_atc:.0f}%).")
 
 # Estimated airline cost (cost.py). Only shown once costs exist in the data.
 if "total_cost_usd" in ev and ev["total_cost_usd"].notna().any():
@@ -447,6 +462,13 @@ with tab_detail:
     st.info(f"**{e['factor']}** (confidence: {e['confidence']})"
             + (f" · secondary: {secondary}" if secondary else "")
             + f"\n\nEvidence: {fmt(e['evidence'])}")
+    if pd.notna(e.get("atc_reason")) or pd.notna(e.get("atc_initiated_by")):
+        said = atc.REASONS.get(e["atc_reason"], "reason not noted")
+        who = e["atc_initiated_by"] if e["atc_initiated_by"] else "not noted"
+        verdict = {True: "✅ matches the rules", False: "❌ rules got it wrong"}.get(
+            e["atc_match"], "can't score (no testable reason stated)")
+        st.success(f"**Checked on the tower radio:** {said} · called by: {who} · {verdict}"
+                   + (f"\n\nNotes: {e['atc_notes']}" if e["atc_notes"] else ""))
 
     left, right = st.columns([3, 2])
     with left:
@@ -516,12 +538,15 @@ with tab_data:
         "factor": config.FACTOR_COLUMN_TITLE, "confidence": "Confidence", "evidence": "Evidence",
         "extra_minutes": "Extra minutes", "fuel_gal": "Extra fuel (gal)", "total_cost_usd": "Est. cost (USD)",
         "co2_kg": "CO₂ (kg)", "metar_raw": "METAR", "verified": "Manually verified",
+        "atc_reason": "ATC-stated reason", "atc_match": "Rules match ATC",
     }
     columns = [c for c in readable if c in ev]
     table = sorted_events(table_sort)[columns].rename(columns=readable)
     table["Time (CT)"] = table["Time (CT)"].dt.strftime("%Y-%m-%d %H:%M")
     table["Aircraft ahead on runway"] = table["Aircraft ahead on runway"].map({1: "yes", 0: "no"})
     table["Manually verified"] = table["Manually verified"].map({1: "real", 0: "false detection"})
+    table["ATC-stated reason"] = table["ATC-stated reason"].map(atc.REASONS)
+    table["Rules match ATC"] = table["Rules match ATC"].map({True: "yes", False: "no"})
     st.dataframe(
         table, width="stretch", hide_index=True,
         column_config={
@@ -547,16 +572,19 @@ cost to the airline. It updates automatically every morning.
 ### How it works
 1. **Flight data:** adsb.lol's open daily archive of aircraft positions (about one per second near ORD).
 2. **Detection:** each arrival's runway approach is found with the open-source `traffic` library;
-   flights with two approaches and a climb between them are go-arounds. **Manual review: 37 of 38
-   sampled detections were real (97%).**
+   flights with two approaches and a climb between them are go-arounds. **Manual review: 67 of 68
+   sampled detections were real (98.5%).**
 3. **Weather:** the ORD METAR in effect at each go-around (Iowa Environmental Mesonet).
 4. **Likely factor:** simple, published rules (windshear report, aircraft ahead still on the runway,
    spacing under 2.5 nm, gusts/crosswind, low visibility/ceiling, unstabilized approach).
-5. **Cost:** extra minutes × (EUROCONTROL arrival fuel burn by aircraft category × weekly jet fuel
+5. **Cause check:** for a sample of recent go-arounds, the tower radio (LiveATC.net archives) is
+   checked by ear and the stated reason compared with the rules. Only notes are kept, not audio.
+6. **Cost:** extra minutes × (EUROCONTROL arrival fuel burn by aircraft category × weekly jet fuel
    price + Airlines for America non-fuel cost of $67.70/min).
 
 ### Limitations
 - Factors are **not official causes**; only ATC and the crew know why a go-around was flown.
+  The tower-radio check tests the rules on a sample; often no reason is said on frequency at all.
 - Missed go-arounds (recall) can't be measured yet: there's no public list to compare against.
 - Costs are a conservative estimate: passenger time, missed connections and knock-on delays are excluded.
 

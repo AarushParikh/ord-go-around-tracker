@@ -83,6 +83,22 @@ If none fire, the event is `insufficient_data`, which is expected for many event
 
 These are **not official causes**. Only ATC and the crew know why a go-around was flown.
 
+### Checking the rules against the tower radio
+`atc.py` tests the rules on a sample. For recent go-arounds it lists the tower frequency
+(by runway, from the FAA airport diagram) and the 30-minute LiveATC.net archive file to open.
+After listening, two things are noted in `data/atc/atc_reviews.csv`: who called the go-around
+(tower / pilot) and the reason stated on frequency, if any. The dashboard then reports how often
+the rule-inferred factor matched the stated reason.
+
+This is done by ear on purpose: LiveATC keeps only 7 days of free archives and its terms forbid
+automated downloading, so only notes are stored, never audio. Many go-arounds have no reason
+stated on frequency; those are recorded but can't test the rules.
+
+```
+python atc.py           # add the last 7 days' go-arounds to the review file
+python atc.py --score   # how often the rules matched the radio
+```
+
 ## How cost is estimated
 `cost.py` estimates what each go-around cost the airline, from the **extra time in the air**:
 
