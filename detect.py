@@ -278,6 +278,11 @@ def detect_day(day: date, raw_path: Path, thresholds):
             # gap fooled the detector (found in manual review: FDX9633, 2026-09-08).
             if ev["minutes_to_landing"] is not None and ev["minutes_to_landing"] < MIN_MINUTES_TO_LAND:
                 continue
+            # "FLC" is the FAA Flight Inspection callsign. Those aircraft fly
+            # repeated low approaches on purpose to test the ILS, so a missed
+            # approach is the job, not a go-around (found: FLC79, 2026-09-15).
+            if (ev["callsign"] or "").startswith("FLC"):
+                continue
             add_preceding_arrival(ev, arrivals, flights_by_id, thresholds, f)
             events.append(ev)
             # Track for the maps: 10 min before the go-around until landing, ~every 5 s.
