@@ -95,9 +95,10 @@ automated downloading, so only notes are stored, never audio. Many go-arounds ha
 stated on frequency; those are recorded but can't test the rules.
 
 ```
-python atc.py           # add the last 7 days' go-arounds to the review file
-python atc.py --score   # how often the rules matched the radio
+streamlit run atc_log.py   # logging page: one go-around at a time, click what you heard
+python atc.py --score      # how often the rules matched the radio
 ```
+On Windows, double-clicking `log_atc.bat` opens the logging page.
 
 ## How cost is estimated
 `cost.py` estimates what each go-around cost the airline, from the **extra time in the air**:
